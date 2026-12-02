@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dop251/goja"
 	"github.com/barelyhuman/mac-runners-manager/internal/scheduler"
+	"github.com/dop251/goja"
 )
 
 const (
@@ -22,16 +22,20 @@ const (
 
 // ResolvedConfig is the fully-decoded result of loading a config.js file.
 type ResolvedConfig struct {
-	Auth             func(ctx context.Context) (string, error)
-	Priority         scheduler.PriorityFunc
-	Targets          []scheduler.TargetRef
-	PoolSize         int
-	TickInterval     time.Duration
-	ForceSpawn       bool
-	RunnerVersion    string         // optional: GitHub Actions runner version tag, e.g. "2.335.1"
-	VMMemoryMB       int            // optional: VM memory size in MB (e.g. 4096 = 4GB)
-	SSHCredentials   SSHCredentials // optional: overrides CLI flags if set
-	ExecTimeoutSec   int            // optional: override default exec timeout in seconds
+	Auth         func(ctx context.Context) (string, error)
+	Priority     scheduler.PriorityFunc
+	Targets      []scheduler.TargetRef
+	PoolSize     int
+	TickInterval time.Duration
+	ForceSpawn   bool
+	// RunnerVersion pins the GitHub Actions runner version installed in each
+	// guest. Empty tracks the latest release. A pinned version GitHub has
+	// deprecated will connect and then exit, and the manager will keep
+	// relaunching it.
+	RunnerVersion  string
+	VMMemoryMB     int            // optional: VM memory size in MB (e.g. 4096 = 4GB)
+	SSHCredentials SSHCredentials // optional: overrides CLI flags if set
+	ExecTimeoutSec int            // optional: override default exec timeout in seconds
 }
 
 // SSHCredentials describes how the agent should authenticate to VM guests
@@ -157,13 +161,13 @@ func Load(path string) (*ResolvedConfig, error) {
 	setExecTimeout(execTimeoutSec)
 
 	rc := &ResolvedConfig{
-		Auth:          jc.Auth,
-		Targets:       targets,
-		PoolSize:      poolSize,
-		TickInterval:  tickInterval,
-		ForceSpawn:    forceSpawn,
-		RunnerVersion: runnerVersion,
-		VMMemoryMB:    vmMemoryMB,
+		Auth:           jc.Auth,
+		Targets:        targets,
+		PoolSize:       poolSize,
+		TickInterval:   tickInterval,
+		ForceSpawn:     forceSpawn,
+		RunnerVersion:  runnerVersion,
+		VMMemoryMB:     vmMemoryMB,
 		SSHCredentials: sshCreds,
 		ExecTimeoutSec: execTimeoutSec,
 	}

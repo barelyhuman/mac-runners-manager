@@ -7,24 +7,22 @@ import (
 	"runtime"
 )
 
-// defaultFallbackVersion is used when the latest runner version cannot be
-// resolved from the GitHub API.
-const defaultFallbackVersion = "2.335.1"
-
 // githubLatestReleaseURL is the GitHub releases API endpoint for the runner.
-const githubLatestReleaseURL = "https://api.github.com/repos/actions/runner/releases/latest"
+// Tests replace it with a local server.
+var githubLatestReleaseURL = "https://api.github.com/repos/actions/runner/releases/latest"
 
 // runnerDownloadURL returns the download URL for the GitHub Actions runner
 // tarball matching the requested version tag and the host's OS/architecture.
-// If versionTag is empty, it fetches the latest release from GitHub.
+// If versionTag is empty, it fetches the latest release from GitHub. A failed
+// lookup is returned to the caller; there is no pinned fallback version.
+// The scheduler retries install on a later tick.
 func runnerDownloadURL(versionTag string) (string, error) {
 	if versionTag == "" {
 		latest, err := fetchLatestRunnerVersion()
 		if err != nil {
-			versionTag = defaultFallbackVersion
-		} else {
-			versionTag = latest
+			return "", fmt.Errorf("resolve latest runner version: %w", err)
 		}
+		versionTag = latest
 	}
 
 	os, arch := platform()
@@ -33,7 +31,7 @@ func runnerDownloadURL(versionTag string) (string, error) {
 }
 
 // fetchLatestRunnerVersion queries the GitHub API for the latest runner
-// release tag name (e.g. "v2.335.1") and strips the leading "v".
+// release tag name (e.g. "vX.Y.Z") and strips the leading "v".
 func fetchLatestRunnerVersion() (string, error) {
 	resp, err := http.Get(githubLatestReleaseURL)
 	if err != nil {
