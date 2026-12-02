@@ -85,6 +85,45 @@ Flags:
 
 Exactly one of `-ssh-password` or `-ssh-key` (or the equivalent `sshCredentials` config) is required.
 
+## Run as a macOS LaunchAgent
+
+To keep the manager alive across logins and crashes, generate a user LaunchAgent (Tart needs a GUI login session, so this is a LaunchAgent rather than a LaunchDaemon):
+
+```sh
+go build -o manager ./cmd/manager
+
+./manager install-service \
+  -config "$(pwd)/configs/example.config.js" \
+  -base-image my-golden-image \
+  -verbose \
+  -net-bridged en0 \
+  -env GITHUB_PAT=... \
+  -load
+```
+
+Every manager run flag you pass (`-config`, `-base-image`, `-verbose`, `-net-bridged`, `-ssh-key`, `-vm-memory`, …) is baked into the LaunchAgent’s `ProgramArguments`, so launchd starts the manager with those exact options. `-config` is resolved to an absolute path. Extra args can also be appended after `--`.
+
+That writes `~/Library/LaunchAgents/com.barelyhuman.mac-runners-manager.plist`, starts the job immediately, and configures `RunAtLoad` + `KeepAlive` so it comes back after login and if the process exits. Logs go to `~/Library/Logs/mac-runners-manager/`.
+
+Installer-only flags:
+
+- `-print` — emit the plist to stdout instead of writing it
+- `-load` — `launchctl bootstrap` after writing
+- `-label` — override the launchd label / plist filename
+- `-env KEY=VALUE` — set environment variables in the service (repeatable); useful for `GITHUB_PAT` if your config uses `env("GITHUB_PAT")`
+- `-binary` — absolute path to the manager binary (defaults to the executable you invoked)
+- `-state-dir` — defaults to `~/Library/Application Support/mac-runners-manager` for the service (survives reboots better than `/tmp`)
+
+Prefer putting SSH credentials and GitHub auth in the JS config (or Keychain / 1Password via `exec()`), not as `-ssh-password` on the plist.
+
+Remove it with:
+
+```sh
+./manager uninstall-service
+```
+
+Note: LaunchAgents start at user login, not before the login window. For a headless Mac that reboots unattended, enable automatic login for the runner account (or leave an always-on session).
+
 ## Development
 
 ```sh
@@ -96,6 +135,5 @@ Pure logic (allocation algorithm, config parsing, CLI argument construction) is 
 ## TODO 
 - [ ] Custom creds for VMs
 - [ ] Better Garbage Cleaner
-- [ ] Sanity check before adopting running VM's on booting the agent 
-- [ ] Guide to provisioning as a service for macos.
+- [ ] Sanity check before adopting running VM's on booting the agent
 
