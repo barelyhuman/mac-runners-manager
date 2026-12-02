@@ -66,3 +66,23 @@ func TestServiceEnvListRejectsInvalid(t *testing.T) {
 		t.Fatalf("String() = %q", got)
 	}
 }
+
+func TestSplitInstallServiceArgs(t *testing.T) {
+	installer, passthrough := splitInstallServiceArgs([]string{
+		"-config", "c.js", "-base-image", "golden", "--", "-verbose", "-tail-runner-logs",
+	})
+	if got := strings.Join(installer, " "); got != "-config c.js -base-image golden" {
+		t.Fatalf("installer = %q", got)
+	}
+	if got := strings.Join(passthrough, " "); got != "-verbose -tail-runner-logs" {
+		t.Fatalf("passthrough = %q", got)
+	}
+
+	installer, passthrough = splitInstallServiceArgs([]string{"-load", "-config", "c.js"})
+	if len(passthrough) != 0 {
+		t.Fatalf("expected no passthrough, got %v", passthrough)
+	}
+	if got := strings.Join(installer, " "); got != "-load -config c.js" {
+		t.Fatalf("installer = %q", got)
+	}
+}

@@ -95,12 +95,17 @@ go build -o manager ./cmd/manager
 ./manager install-service \
   -config "$(pwd)/configs/example.config.js" \
   -base-image my-golden-image \
+  -verbose \
+  -net-bridged en0 \
+  -env GITHUB_PAT=... \
   -load
 ```
 
+Every manager run flag you pass (`-config`, `-base-image`, `-verbose`, `-net-bridged`, `-ssh-key`, `-vm-memory`, …) is baked into the LaunchAgent’s `ProgramArguments`, so launchd starts the manager with those exact options. `-config` is resolved to an absolute path. Extra args can also be appended after `--`.
+
 That writes `~/Library/LaunchAgents/com.barelyhuman.mac-runners-manager.plist`, starts the job immediately, and configures `RunAtLoad` + `KeepAlive` so it comes back after login and if the process exits. Logs go to `~/Library/Logs/mac-runners-manager/`.
 
-Useful flags:
+Installer-only flags:
 
 - `-print` — emit the plist to stdout instead of writing it
 - `-load` — `launchctl bootstrap` after writing

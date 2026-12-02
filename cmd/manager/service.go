@@ -30,11 +30,29 @@ func (s *serviceEnvList) Set(v string) error {
 	return nil
 }
 
+// splitInstallServiceArgs separates installer flags from an optional `--`
+// passthrough. Everything after `--` is appended verbatim to the LaunchAgent
+// ProgramArguments (after the resolved manager flags), so future/extra run
+// options can be baked into the service without updating install-service.
+func splitInstallServiceArgs(args []string) (installerArgs, passthrough []string) {
+	for i, arg := range args {
+		if arg == "--" {
+			return args[:i], append([]string(nil), args[i+1:]...)
+		}
+	}
+	return args, nil
+}
+
 func runInstallService(args []string) error {
+	installerArgs, passthrough := splitInstallServiceArgs(args)
+
 	fs := flag.NewFlagSet("install-service", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
-	configPath := fs.String("config", "config.js", "path to the JS config file (resolved to an absolute path)")
+	// Manager run flags — each one that is set is written into the
+	// LaunchAgent's ProgramArguments so launchd starts the manager with the
+	// same options you pass here (including -config).
+	configPath := fs.String("config", "config.js", "path to the JS config file (resolved to an absolute path and baked into the LaunchAgent command)")
 	tartBinary := fs.String("tart-binary", "tart", "path to the tart CLI binary")
 	baseImage := fs.String("base-image", "", "golden Tart image to clone for each ephemeral VM (required)")
 	stateDir := fs.String("state-dir", "", "scratch directory for per-VM state and logs (default: ~/Library/Application Support/mac-runners-manager)")
@@ -46,6 +64,8 @@ func runInstallService(args []string) error {
 	tailRunnerLogs := fs.Bool("tail-runner-logs", false, "stream each runner's diagnostic logs to the agent's stdout")
 	vmMemory := fs.Int("vm-memory", 0, "VM memory size in megabytes")
 	dbPath := fs.String("db", "", "path to SQLite database")
+
+	// Installer-only flags — control the plist/job, not the manager process.
 	label := fs.String("label", defaultServiceLabel, "launchd job label (also used as the plist filename)")
 	plistPath := fs.String("plist", "", "path to write the LaunchAgent plist (default: ~/Library/LaunchAgents/<label>.plist)")
 	logDir := fs.String("log-dir", "", "directory for stdout/stderr logs (default: ~/Library/Logs/mac-runners-manager)")
@@ -55,7 +75,19 @@ func runInstallService(args []string) error {
 	var envVars serviceEnvList
 	fs.Var(&envVars, "env", "environment variable to set in the service as KEY=VALUE (repeatable)")
 
-	if err := fs.Parse(args); err != nil {
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), `Usage:
+  manager install-service [installer flags] [manager flags] [-- extra manager args...]
+
+Manager flags (-config, -base-image, -verbose, ...) are baked into the
+LaunchAgent ProgramArguments so launchd runs the manager with those options.
+Anything after -- is appended as-is.
+
+`)
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(installerArgs); err != nil {
 		if err == flag.ErrHelp {
 			return nil
 		}
@@ -165,6 +197,7 @@ func runInstallService(args []string) error {
 	if *dbPath != "" {
 		programArgs = append(programArgs, "-db", *dbPath)
 	}
+	programArgs = append(programArgs, passthrough...)
 
 	env := map[string]string{
 		"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -175,13 +208,13 @@ func runInstallService(args []string) error {
 	}
 
 	plist, err := renderLaunchAgentPlist(launchAgentConfig{
-		Label:              *label,
-		ProgramArguments:   programArgs,
-		WorkingDirectory:   filepath.Dir(absConfig),
-		Environment:        env,
-		StandardOutPath:    filepath.Join(resolvedLogDir, "stdout.log"),
-		StandardErrorPath:  filepath.Join(resolvedLogDir, "stderr.log"),
-		ThrottleInterval:   10,
+		Label:             *label,
+		ProgramArguments:  programArgs,
+		WorkingDirectory:  filepath.Dir(absConfig),
+		Environment:       env,
+		StandardOutPath:   filepath.Join(resolvedLogDir, "stdout.log"),
+		StandardErrorPath: filepath.Join(resolvedLogDir, "stderr.log"),
+		ThrottleInterval:  10,
 	})
 	if err != nil {
 		return err
@@ -205,6 +238,7 @@ func runInstallService(args []string) error {
 		return fmt.Errorf("write plist: %w", err)
 	}
 	fmt.Printf("Wrote LaunchAgent plist to %s\n", resolvedPlist)
+	fmt.Printf("Command: %s\n", strings.Join(quoteArgs(programArgs), " "))
 
 	if *load {
 		if err := launchctlBootstrap(resolvedPlist); err != nil {
@@ -219,6 +253,19 @@ func runInstallService(args []string) error {
 	fmt.Printf("  launchctl bootstrap \"gui/$(id -u)\" %s\n", resolvedPlist)
 	fmt.Println("Or re-run with -load.")
 	return nil
+}
+
+// quoteArgs shell-quotes args that contain spaces for display only.
+func quoteArgs(args []string) []string {
+	out := make([]string, len(args))
+	for i, arg := range args {
+		if strings.ContainsAny(arg, " \t\"'") {
+			out[i] = strconv.Quote(arg)
+		} else {
+			out[i] = arg
+		}
+	}
+	return out
 }
 
 func runUninstallService(args []string) error {
