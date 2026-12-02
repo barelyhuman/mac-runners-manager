@@ -40,6 +40,21 @@ var defaultDiagCommands = []string{
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "install-service":
+			if err := runInstallService(os.Args[2:]); err != nil {
+				log.Fatalf("mac-runners-manager: install-service failed: %v", err)
+			}
+			return
+		case "uninstall-service":
+			if err := runUninstallService(os.Args[2:]); err != nil {
+				log.Fatalf("mac-runners-manager: uninstall-service failed: %v", err)
+			}
+			return
+		}
+	}
+
 	configPath := flag.String("config", "config.js", "path to the JS config file")
 	tartBinary := flag.String("tart-binary", "tart", "path to the tart CLI binary")
 	baseImage := flag.String("base-image", "", "golden Tart image to clone for each ephemeral VM")
@@ -59,6 +74,7 @@ func main() {
 
 	var diagCmds stringList
 	flag.Var(&diagCmds, "diag-cmd", "diagnostic command to run over SSH for -ssh-debug (repeatable; defaults to a built-in set if omitted)")
+	flag.Usage = printUsage
 	flag.Parse()
 
 	debugLog := log.New(io.Discard, "", 0)
@@ -329,4 +345,24 @@ func (s *stringList) String() string {
 func (s *stringList) Set(v string) error {
 	*s = append(*s, v)
 	return nil
+}
+
+func printUsage() {
+	fmt.Fprintf(os.Stderr, `Usage:
+  manager [flags]                       run the scheduler
+  manager install-service [flags]       generate (and optionally load) a macOS LaunchAgent
+  manager uninstall-service [flags]     unload and remove the LaunchAgent
+
+Run the scheduler:
+`)
+	flag.PrintDefaults()
+	fmt.Fprintf(os.Stderr, `
+Install a LaunchAgent that starts the manager at login and keeps it alive:
+  manager install-service -config /abs/path/config.js -base-image my-golden-image -load
+
+Uninstall:
+  manager uninstall-service
+
+Pass -h to install-service / uninstall-service for their flags.
+`)
 }
