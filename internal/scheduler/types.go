@@ -79,11 +79,6 @@ type GuestRunnerProvisioner interface {
 	// TailLogs returns a ReadCloser streaming the runner diag logs.
 	// The caller is responsible for closing it.
 	TailLogs(ctx context.Context, ip string) (io.ReadCloser, error)
-	// ReadRunnerExit reports whether the guest runner process has exited.
-	// When it has, logText is the runner log (runner.log, plus diag logs)
-	// so a version rejection can be told apart from a JIT config that
-	// expired before the runner connected.
-	ReadRunnerExit(ctx context.Context, ip string) (exited bool, logText string, err error)
 }
 
 // RunnerCleaner force-removes a stale self-hosted runner registration from

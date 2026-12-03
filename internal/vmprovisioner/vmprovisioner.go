@@ -177,60 +177,6 @@ func (g *GuestProvisioner) RemoveRunner(ctx context.Context, ip string) error {
 	return err
 }
 
-// ReadRunnerExit reports whether the guest runner process started by
-// StartRunner has exited. When it has, logText is ~/action-runner/runner.log
-// plus the _diag logs TailLogs already follows, so the caller can tell a
-// version rejection apart from a runner that never connected.
-func (g *GuestProvisioner) ReadRunnerExit(ctx context.Context, ip string) (exited bool, logText string, err error) {
-	g.debug.Printf("vmprovisioner: checking whether runner process has exited on %s", ip)
-	results, err := g.ssh.Run(ip, []string{runnerExitCommand(g.install)})
-	if err != nil {
-		return false, "", fmt.Errorf("ssh read runner exit: %w", err)
-	}
-	if len(results) == 0 {
-		return false, "", fmt.Errorf("ssh read runner exit: no result")
-	}
-	if results[0].Err != nil {
-		return false, "", fmt.Errorf("ssh read runner exit: %w (output: %s)", results[0].Err, results[0].Output)
-	}
-	exited, logText, err = parseRunnerExitOutput(results[0].Output)
-	if err != nil {
-		return false, "", fmt.Errorf("ssh read runner exit: %w", err)
-	}
-	return exited, logText, nil
-}
-
-// runnerExitCommand prints "running" while Runner.Listener or run.sh is
-// alive, and otherwise prints "exited" followed by the runner log. stderr
-// from a missing log is discarded so it is not mistaken for a rejection.
-func runnerExitCommand(installDir string) string {
-	return fmt.Sprintf(`if pgrep -f '[R]unner.Listener' >/dev/null 2>&1 || pgrep -f '[r]un\.sh' >/dev/null 2>&1; then
-  echo running
-else
-  echo exited
-  cat %s/runner.log 2>/dev/null || true
-  cat %s/_diag/*.log 2>/dev/null || true
-fi`, installDir, installDir)
-}
-
-// parseRunnerExitOutput splits the guest script output into a status line
-// and, when the process has exited, the log text that followed it.
-func parseRunnerExitOutput(output string) (exited bool, logText string, err error) {
-	line, rest, found := strings.Cut(output, "\n")
-	if !found {
-		line = output
-		rest = ""
-	}
-	switch strings.TrimSpace(line) {
-	case "running":
-		return false, "", nil
-	case "exited":
-		return true, strings.TrimSpace(rest), nil
-	default:
-		return false, "", fmt.Errorf("unexpected runner status %q", strings.TrimSpace(line))
-	}
-}
-
 // TailLogs returns a ReadCloser that streams the runner diagnostic logs.
 // The caller must Close() the returned reader when done.
 func (g *GuestProvisioner) TailLogs(ctx context.Context, ip string) (io.ReadCloser, error) {

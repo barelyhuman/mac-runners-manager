@@ -1,11 +1,8 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
 	"io"
-	"log"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,16 +37,16 @@ func (f *fakeDemandSource) setQueued(counts map[string]int, targets []TargetRef)
 // responses per instance name to simulate boot confirmation and job
 // completion.
 type fakeProvisioner struct {
-	mu        sync.Mutex
-	cloned    []string
-	memorySet map[string]int
-	booted    []string
-	stopped   []string
-	deleted   []string
-	running   map[string]bool
-	cloneErr  error
-	bootErr   error
-	memoryErr error
+	mu         sync.Mutex
+	cloned     []string
+	memorySet  map[string]int
+	booted     []string
+	stopped    []string
+	deleted    []string
+	running    map[string]bool
+	cloneErr   error
+	bootErr    error
+	memoryErr  error
 }
 
 func newFakeProvisioner() *fakeProvisioner {
@@ -131,48 +128,20 @@ func (f *fakeProvisioner) IP(ctx context.Context, instanceName string, waitSecon
 }
 
 // fakeGuestProvisioner simulates a working SSH-based runner setup inside
-// the guest. All operations succeed instantly. exited and runnerLog control
-// what ReadRunnerExit reports after the runner has been launched.
-type fakeGuestProvisioner struct {
-	mu        sync.Mutex
-	exited    bool
-	runnerLog string
-	exitErr   error
-}
+// the guest. All operations succeed instantly.
+type fakeGuestProvisioner struct{}
 
-func (f *fakeGuestProvisioner) IsInstalled(ctx context.Context, ip string) (bool, error) {
-	return true, nil
-}
-func (f *fakeGuestProvisioner) Install(ctx context.Context, ip, versionTag string) error {
-	return nil
-}
-func (f *fakeGuestProvisioner) Version(ctx context.Context, ip string) (string, error) {
-	return "2.0.0", nil
-}
+func (f *fakeGuestProvisioner) IsInstalled(ctx context.Context, ip string) (bool, error)   { return true, nil }
+func (f *fakeGuestProvisioner) Install(ctx context.Context, ip, versionTag string) error   { return nil }
+func (f *fakeGuestProvisioner) Version(ctx context.Context, ip string) (string, error)     { return "2.0.0", nil }
 func (f *fakeGuestProvisioner) WriteJITConfig(ctx context.Context, ip, jitConfig string) (string, error) {
 	return "/tmp/.jitconfig", nil
 }
-func (f *fakeGuestProvisioner) StartRunner(ctx context.Context, ip, jitConfigPath string) error {
-	return nil
-}
-func (f *fakeGuestProvisioner) KillRunner(ctx context.Context, ip string) error { return nil }
-func (f *fakeGuestProvisioner) RemoveRunner(ctx context.Context, ip string) error {
-	return nil
-}
+func (f *fakeGuestProvisioner) StartRunner(ctx context.Context, ip, jitConfigPath string) error { return nil }
+func (f *fakeGuestProvisioner) KillRunner(ctx context.Context, ip string) error               { return nil }
+func (f *fakeGuestProvisioner) RemoveRunner(ctx context.Context, ip string) error              { return nil }
 func (f *fakeGuestProvisioner) TailLogs(ctx context.Context, ip string) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil
-}
-func (f *fakeGuestProvisioner) ReadRunnerExit(ctx context.Context, ip string) (bool, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.exited, f.runnerLog, f.exitErr
-}
-
-func (f *fakeGuestProvisioner) setExit(exited bool, runnerLog string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.exited = exited
-	f.runnerLog = runnerLog
 }
 
 // fakeRegistrar always succeeds with a canned payload.
@@ -186,32 +155,6 @@ func (f *fakeRegistrar) GenerateJITConfig(ctx context.Context, target TargetRef,
 	defer f.mu.Unlock()
 	f.calls++
 	return BootPayload{JITConfig: "fake-jit-config"}, nil
-}
-
-func (f *fakeRegistrar) callCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls
-}
-
-// fakeRunnerCleaner records DeleteRunnerByName calls made while regenerating
-// a JIT config.
-type fakeRunnerCleaner struct {
-	mu    sync.Mutex
-	calls int
-}
-
-func (f *fakeRunnerCleaner) DeleteRunnerByName(ctx context.Context, target TargetRef, runnerName string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls++
-	return nil
-}
-
-func (f *fakeRunnerCleaner) callCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls
 }
 
 // fakeRunnerStatusChecker lets tests control what GitHub reports for a
@@ -1054,211 +997,5 @@ func TestReconcileRunning_BusyRunnerNeverDrained(t *testing.T) {
 	s.mu.Unlock()
 	if state != Running {
 		t.Fatalf("expected VM to stay Running while busy, got %v", state)
-	}
-}
-
-func TestRunnerVersionRejected(t *testing.T) {
-	cases := []struct {
-		name   string
-		log    string
-		want   string
-		reject bool
-	}{
-		{name: "empty", log: "", reject: false},
-		{name: "still listening", log: "Listening for Jobs\nConnected to GitHub\n", reject: false},
-		{
-			name:   "deprecated version",
-			log:    "Current runner version: '2.335.1'\nListening for Jobs\nAn error occurred: Runner version v2.335.1 is deprecated and cannot receive messages.\nRunner listener exit with terminated error, stop the service, no retry needed.\n",
-			want:   "An error occurred: Runner version v2.335.1 is deprecated and cannot receive messages.",
-			reject: true,
-		},
-		{
-			name:   "cannot receive messages",
-			log:    "something else\ncannot receive messages\n",
-			want:   "cannot receive messages",
-			reject: true,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, rejected := runnerVersionRejected(tc.log)
-			if rejected != tc.reject {
-				t.Fatalf("rejected = %v, want %v", rejected, tc.reject)
-			}
-			if got != tc.want {
-				t.Fatalf("reason = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// launchGuestRunner provisions the single pool VM and runs the tick that
-// starts run.sh inside the guest. Demand is cleared so later ticks only
-// reconcile.
-func launchGuestRunner(t *testing.T, s *Scheduler, ds *fakeDemandSource, targets []TargetRef) {
-	t.Helper()
-	if err := s.Tick(context.Background()); err != nil {
-		t.Fatalf("provision tick: %v", err)
-	}
-	ds.setQueued(map[string]int{targets[0].Key(): 0}, targets)
-	if err := s.Tick(context.Background()); err != nil {
-		t.Fatalf("launch tick: %v", err)
-	}
-	s.mu.Lock()
-	launched := s.vms[0].RunnerLaunched
-	s.mu.Unlock()
-	if !launched {
-		t.Fatal("expected runner to be launched")
-	}
-}
-
-func TestReconcileProvisioning_DeprecationLogFailsInsteadOfJITRetry(t *testing.T) {
-	logs := []struct {
-		name string
-		text string
-	}{
-		{
-			name: "deprecated and cannot receive messages",
-			text: "Current runner version: '2.335.1'\nListening for Jobs\nAn error occurred: Runner version v2.335.1 is deprecated and cannot receive messages.\nRunner listener exit with terminated error, stop the service, no retry needed.\n",
-		},
-		{
-			name: "cannot receive messages",
-			text: "An error occurred: cannot receive messages\n",
-		},
-	}
-	for _, tc := range logs {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, pastTimeout := range []bool{false, true} {
-				name := "before online timeout"
-				if pastTimeout {
-					name = "after online timeout"
-				}
-				t.Run(name, func(t *testing.T) {
-					targets := []TargetRef{{Owner: "acme", Repo: "repo1"}}
-					ds := &fakeDemandSource{}
-					ds.setQueued(map[string]int{"acme/repo1": 1}, targets)
-					prov := newFakeProvisioner()
-					reg := &fakeRegistrar{}
-					rs := newFakeRunnerStatusChecker()
-					guest := &fakeGuestProvisioner{}
-					cleaner := &fakeRunnerCleaner{}
-
-					s := testScheduler(t, 1, targets, ds, prov, reg, withRunnerStatus(rs), func(c *Config) {
-						c.GuestRunner = guest
-						c.RunnerCleaner = cleaner
-					})
-
-					launchGuestRunner(t, s, ds, targets)
-					guest.setExit(true, tc.text)
-					if pastTimeout {
-						s.mu.Lock()
-						s.vms[0].RunnerLaunchedAt = time.Now().Add(-runnerOnlineTimeout - time.Second)
-						s.mu.Unlock()
-					}
-
-					var buf bytes.Buffer
-					log.SetOutput(&buf)
-					t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-					if err := s.Tick(context.Background()); err != nil {
-						t.Fatalf("reconcile tick: %v", err)
-					}
-
-					s.mu.Lock()
-					state := s.vms[0].State
-					retries := s.vms[0].RetryCount
-					jit := s.vms[0].JITConfig
-					s.mu.Unlock()
-					if state != Failed {
-						t.Fatalf("expected Failed after version rejection, got %v", state)
-					}
-					if retries != 0 {
-						t.Fatalf("expected no JIT retries, got %d", retries)
-					}
-					if jit != "fake-jit-config" {
-						t.Fatalf("expected original JIT config to be kept, got %q", jit)
-					}
-					if reg.callCount() != 1 {
-						t.Fatalf("expected no new JIT config, got %d GenerateJITConfig calls", reg.callCount())
-					}
-					if cleaner.callCount() != 0 {
-						t.Fatalf("expected runner registration to be left alone, got %d deletes", cleaner.callCount())
-					}
-					logged := buf.String()
-					if !strings.Contains(logged, "cannot receive messages") {
-						t.Fatalf("expected rejection text in the log, got %q", logged)
-					}
-					if strings.Contains(logged, "JIT config likely expired") {
-						t.Fatalf("version rejection was treated as an expired JIT config: %s", logged)
-					}
-				})
-			}
-		})
-	}
-}
-
-func TestReconcileProvisioning_OfflineBeforeConnectStillRetriesJIT(t *testing.T) {
-	cases := []struct {
-		name      string
-		exited    bool
-		runnerLog string
-	}{
-		{name: "still running", exited: false},
-		{name: "exited without version rejection", exited: true, runnerLog: "Listening for Jobs\nAn error occurred: JIT config is invalid\n"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			targets := []TargetRef{{Owner: "acme", Repo: "repo1"}}
-			ds := &fakeDemandSource{}
-			ds.setQueued(map[string]int{"acme/repo1": 1}, targets)
-			prov := newFakeProvisioner()
-			reg := &fakeRegistrar{}
-			rs := newFakeRunnerStatusChecker()
-			guest := &fakeGuestProvisioner{}
-			cleaner := &fakeRunnerCleaner{}
-
-			s := testScheduler(t, 1, targets, ds, prov, reg, withRunnerStatus(rs), func(c *Config) {
-				c.GuestRunner = guest
-				c.RunnerCleaner = cleaner
-			})
-
-			launchGuestRunner(t, s, ds, targets)
-			guest.setExit(tc.exited, tc.runnerLog)
-			s.mu.Lock()
-			s.vms[0].RunnerLaunchedAt = time.Now().Add(-runnerOnlineTimeout - time.Second)
-			s.mu.Unlock()
-
-			var buf bytes.Buffer
-			log.SetOutput(&buf)
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-			if err := s.Tick(context.Background()); err != nil {
-				t.Fatalf("reconcile tick: %v", err)
-			}
-
-			s.mu.Lock()
-			state := s.vms[0].State
-			retries := s.vms[0].RetryCount
-			launched := s.vms[0].RunnerLaunched
-			s.mu.Unlock()
-			if state != Provisioning {
-				t.Fatalf("expected VM to stay Provisioning for a JIT retry, got %v", state)
-			}
-			if retries != 1 {
-				t.Fatalf("expected 1 JIT retry, got %d", retries)
-			}
-			if launched {
-				t.Fatal("expected runner launch to be reset so the fresh JIT config is used")
-			}
-			if reg.callCount() != 2 {
-				t.Fatalf("expected a regenerated JIT config, got %d GenerateJITConfig calls", reg.callCount())
-			}
-			if cleaner.callCount() != 1 {
-				t.Fatalf("expected stale registration to be deleted once, got %d", cleaner.callCount())
-			}
-			if !strings.Contains(buf.String(), "JIT config likely expired") {
-				t.Fatalf("expected JIT retry log, got %q", buf.String())
-			}
-		})
 	}
 }

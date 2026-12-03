@@ -36,9 +36,8 @@ const (
 	runnerIdleGrace = 1 * time.Minute
 
 	// runnerOnlineTimeout is how long we wait after launching run.sh for
-	// GitHub to report the runner online. If this elapses and the guest
-	// log does not show a version rejection, we assume the JIT config
-	// expired and retry with a fresh one.
+	// GitHub to report the runner online. If this elapses we assume the
+	// JIT config expired and retry with a fresh one.
 	runnerOnlineTimeout = 90 * time.Second
 
 	// jitRetryMax is the maximum number of JIT regeneration attempts.
@@ -628,27 +627,7 @@ func (s *Scheduler) reconcileProvisioning(ctx context.Context, vm *VM) {
 		return
 	}
 
-	// Not online. A deprecated runner connects and then exits on purpose,
-	// which looks the same from GitHub's side as a JIT config that expired
-	// before the guest used it. Read the guest log before regenerating
-	// anything: a new JIT config cannot make GitHub accept the version.
-	if vm.RunnerLaunched && vm.GuestIP != "" && s.guestRunner != nil {
-		exited, logText, err := s.guestRunner.ReadRunnerExit(ctx, vm.GuestIP)
-		if err != nil {
-			s.debug.Printf("scheduler: %s: could not read guest runner status: %v", vm.InstanceName, err)
-		} else if exited {
-			if reason, rejected := runnerVersionRejected(logText); rejected {
-				log.Printf("scheduler: %s failed: runner version rejected, not retrying JIT config: %s", vm.InstanceName, reason)
-				s.mu.Lock()
-				vm.State = Failed
-				s.mu.Unlock()
-				return
-			}
-		}
-	}
-
-	// Still offline with no version rejection. If enough time passed since
-	// launch, the JIT config may have expired.
+	// Not online. If enough time passed since launch, the JIT may have expired.
 	if vm.RunnerLaunched && time.Since(vm.RunnerLaunchedAt) > runnerOnlineTimeout {
 		s.retryJITConfig(ctx, vm)
 		return
@@ -725,36 +704,9 @@ func (s *Scheduler) launchRunnerInGuest(ctx context.Context, vm *VM) error {
 	return nil
 }
 
-// runnerRejectionPhrases are the guest-log lines GitHub's listener writes
-// when it connects and then exits because the runner version is refused.
-// "cannot receive messages" is the broader form; the deprecated-version
-// line contains it, and both mean a new JIT config will not help.
-var runnerRejectionPhrases = []string{
-	"deprecated and cannot receive messages",
-	"cannot receive messages",
-}
-
-// runnerVersionRejected reports whether logText shows GitHub refused this
-// runner version. The returned reason is the matching log line.
-func runnerVersionRejected(logText string) (string, bool) {
-	for _, line := range strings.Split(logText, "\n") {
-		for _, phrase := range runnerRejectionPhrases {
-			if strings.Contains(line, phrase) {
-				reason := strings.TrimSpace(line)
-				if reason == "" {
-					reason = phrase
-				}
-				return reason, true
-			}
-		}
-	}
-	return "", false
-}
-
 // retryJITConfig deletes the stale GitHub runner registration, generates a
 // fresh JIT config, kills the old guest process, and re-launches run.sh.
-// Called when the runner does not come online within runnerOnlineTimeout
-// and the guest log does not show a version rejection.
+// Called when the runner does not come online within runnerOnlineTimeout.
 func (s *Scheduler) retryJITConfig(ctx context.Context, vm *VM) {
 	s.mu.Lock()
 	if vm.RetryCount >= jitRetryMax {
