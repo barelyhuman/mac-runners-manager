@@ -668,7 +668,11 @@ func (s *Scheduler) launchRunnerInGuest(ctx context.Context, vm *VM) error {
 	}
 
 	if !installed {
-		s.debug.Printf("scheduler: %s: runner not installed, downloading version %q", vm.InstanceName, s.runnerVersion)
+		versionLabel := s.runnerVersion
+		if versionLabel == "" {
+			versionLabel = "latest"
+		}
+		s.debug.Printf("scheduler: %s: runner not installed, downloading version %q", vm.InstanceName, versionLabel)
 		if err := s.guestRunner.Install(ctx, ip, s.runnerVersion); err != nil {
 			return fmt.Errorf("install runner: %w", err)
 		}

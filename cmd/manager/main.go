@@ -156,8 +156,12 @@ func main() {
 		Store:         storeDB,
 	})
 
+	runnerVersionLabel := cfg.RunnerVersion
+	if runnerVersionLabel == "" {
+		runnerVersionLabel = "latest"
+	}
 	log.Printf("mac-runners-manager: starting with pool size %d, tick interval %s, %d target(s), runner version %q",
-		cfg.PoolSize, cfg.TickInterval, len(cfg.Targets), cfg.RunnerVersion)
+		cfg.PoolSize, cfg.TickInterval, len(cfg.Targets), runnerVersionLabel)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
